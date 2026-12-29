@@ -48,12 +48,14 @@ export default defineContentScript({
 
     const controllers = new WeakMap<HTMLMediaElement, MediaController>();
     const active = new Set<MediaController>();
+    // Vimeo sets mediaKeys only after the first play, so check once per source
+    const drmChecked = new WeakSet<HTMLMediaElement>();
     let current: MediaController | undefined; // most recently started
     let blocked: "cors" | "drm" | undefined;
 
     const onPlay = (el: HTMLMediaElement) => {
       if (!cfg.enabled) return;
-      if (el.mediaKeys != null) return void (blocked = "drm");
+      if (el.mediaKeys != null && !drmChecked.has(el)) return void (blocked = "drm");
       if (isCorsBlocked(el)) return void (blocked = "cors");
       if (el.duration === Infinity) return; // live stream — nothing to skip
 
@@ -62,6 +64,7 @@ export default defineContentScript({
         controller = new MediaController(el, () => cfg);
         controllers.set(el, controller);
       }
+      drmChecked.add(el);
       controller.start();
       active.add(controller);
       current = controller;
@@ -87,7 +90,10 @@ export default defineContentScript({
     document.addEventListener("play", forMediaTarget(onPlay), true);
     document.addEventListener("pause", forMediaTarget(onStop), true);
     document.addEventListener("ended", forMediaTarget(onStop), true);
-    document.addEventListener("emptied", forMediaTarget(onStop), true);
+    document.addEventListener("emptied", forMediaTarget((el) => {
+      onStop(el);
+      drmChecked.delete(el);
+    }), true);
 
     const attachAlreadyPlaying = () => {
       for (const el of document.querySelectorAll<HTMLMediaElement>("video, audio")) {
